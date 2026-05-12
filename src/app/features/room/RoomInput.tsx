@@ -16,14 +16,12 @@ import { Editor, Point, Range, Transforms } from 'slate';
 import type { RectCords } from 'folds';
 import {
   Box,
-  color,
   config,
   Dialog,
   Icon,
   IconButton,
   Icons,
   Menu,
-  MenuItem,
   Overlay,
   OverlayBackdrop,
   OverlayCenter,
@@ -64,8 +62,6 @@ import {
   BlockType,
 } from '$components/editor';
 import { plainToEditorInput } from '$components/editor/input';
-import { EmojiBoard, EmojiBoardTab } from '$components/emoji-board';
-import { UseStateProvider } from '$components/UseStateProvider';
 import type { TUploadContent } from '$utils/matrix';
 import { encryptFile, getImageInfo, mxcUrlToHttp, toggleReaction } from '$utils/matrix';
 import { useTypingStatusUpdater } from '$hooks/useTypingStatusUpdater';
@@ -92,7 +88,6 @@ import { settingsAtom } from '$state/settings';
 import { getMentionContent, reactionOrEditEvent } from '$utils/room';
 import { Command, SHRUG, TABLEFLIP, UNFLIP, useCommands } from '$hooks/useCommands';
 import { mobileOrTablet } from '$utils/user-agent';
-import { useElementSizeObserver } from '$hooks/useElementSizeObserver';
 import { Reply, ThreadIndicator } from '$components/message';
 import { roomToParentsAtom } from '$state/room/roomToParents';
 import { nicknamesAtom } from '$state/nicknames';
@@ -101,7 +96,6 @@ import { useImagePackRooms } from '$hooks/useImagePackRooms';
 import { useComposingCheck } from '$hooks/useComposingCheck';
 import { createLogger } from '$utils/debug';
 import { createDebugLogger } from '$utils/debugLogger';
-import FocusTrap from 'focus-trap-react';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react';
 import {
@@ -126,7 +120,6 @@ import {
   convertPerMessageProfileToBeeperFormat,
   getCurrentlyUsedPerMessageProfileForRoom,
 } from '$hooks/usePerMessageProfile';
-import { Microphone, Stop } from '@phosphor-icons/react';
 import { getSupportedAudioExtension } from '$plugins/voice-recorder-kit/supportedCodec';
 import { sanitizeText } from '$utils/sanitize';
 import { PKitCommandMessageHandler } from '$plugins/pluralkit-handler/PKitCommandMessageHandler';
@@ -155,6 +148,12 @@ import type {
 } from './AudioMessageRecorder';
 import { AudioMessageRecorder } from './AudioMessageRecorder';
 import * as prefix from '$unstable/prefixes';
+import { SoundRecordingButton } from './input-fields/SoundRecordingButton';
+import { ScheduledSendItem } from './input-fields/ScheduledSendButton';
+import { SendButton } from './input-fields/SendButton';
+import FocusTrap from 'focus-trap-react';
+import { FilePickerButton } from './input-fields/FilePickerButton';
+import { EmojiPickerButton } from './input-fields/EmojiPickerButton';
 
 // Returns the event ID of the most recent non-reaction/non-edit event in a thread,
 // falling back to the thread root if no replies exist yet.
@@ -265,8 +264,6 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
 
     const [pkCompatEnable] = useSetting(settingsAtom, 'pkCompat');
     const [pmpProxyingEnable] = useSetting(settingsAtom, 'pmpProxying');
-    const emojiBtnRef = useRef<HTMLButtonElement>(null);
-    const micBtnRef = useRef<HTMLButtonElement>(null);
     // Preserve stable list keys across metadata/description replacements without
     // storing UI-only IDs in the upload draft state.
     const uploadItemKeysRef = useRef(new WeakMap<TUploadContent, string>());
@@ -292,15 +289,11 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
       selectedFiles.map((f) => f.file)
     );
     const uploadBoardHandlers = useRef<UploadBoardImperativeHandlers>();
-    const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const isLongPress = useRef(false);
 
     const imagePackRooms: Room[] = useImagePackRooms(roomId, roomToParents);
 
     const [showAudioRecorder, setShowAudioRecorder] = useState(false);
     const audioRecorderRef = useRef<AudioMessageRecorderHandle>(null);
-    const micHoldStartRef = useRef(0);
-    const HOLD_THRESHOLD_MS = 400;
     const [autocompleteQuery, setAutocompleteQuery] =
       useState<AutocompleteQuery<AutocompletePrefix>>();
     const [isQuickTextReact, setQuickTextReact] = useState(false);
@@ -361,7 +354,6 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
     const pickFile = useFilePicker(handleFiles, true);
     const handlePaste = useFilePasteHandler(handleFiles);
     const dropZoneVisible = useFileDropZone(fileDropContainerRef, handleFiles);
-    const [hideStickerBtn, setHideStickerBtn] = useState(document.body.clientWidth < 500);
 
     const isComposing = useComposingCheck();
 
@@ -376,11 +368,6 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
     const [silentReply, setSilentReply] = useState(!mentionInReplies);
     const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
     const isEncrypted = room.hasEncryptionStateEvent();
-
-    useElementSizeObserver(
-      useCallback(() => fileDropContainerRef.current, [fileDropContainerRef]),
-      useCallback((width) => setHideStickerBtn(width < 500), [])
-    );
 
     const replyEvent = replyDraft ? room.findEventById(replyDraft.eventId) : undefined;
 
@@ -1238,7 +1225,6 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
       }
       mx.sendEvent(roomId, EventType.Sticker, content);
     };
-
     return (
       <div ref={ref}>
         {selectedFiles.length > 0 && (
@@ -1471,144 +1457,38 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
               )}
             </>
           }
-          before={
-            <IconButton
-              onClick={() => pickFile('*')}
-              variant="SurfaceVariant"
-              size="300"
-              radii="300"
-              title="Upload File"
-              aria-label="Upload and attach a File"
-            >
-              <Icon src={Icons.PlusCircle} />
-            </IconButton>
-          }
+          before={<></>}
           after={
             <>
-              {/* ── Mic button — always present; icon swaps to Stop while recording ── */}
-              <IconButton
-                ref={micBtnRef}
-                variant={showAudioRecorder ? 'Critical' : 'SurfaceVariant'}
-                size="300"
-                radii="300"
-                title={showAudioRecorder ? 'Stop recording' : 'Record audio message'}
-                aria-label={showAudioRecorder ? 'Stop recording' : 'Record audio message'}
-                aria-pressed={showAudioRecorder}
-                onClick={() => {
-                  if (mobileOrTablet() && !showAudioRecorder) return;
-                  if (showAudioRecorder) {
-                    audioRecorderRef.current?.stop();
-                  } else {
-                    setShowAudioRecorder(true);
-                  }
-                }}
-                onPointerDown={() => {
-                  if (!mobileOrTablet()) return;
-                  if (showAudioRecorder) return;
-                  micHoldStartRef.current = Date.now();
-                  setShowAudioRecorder(true);
-
-                  function onUp() {
-                    cleanup();
-                    const held = Date.now() - micHoldStartRef.current;
-                    if (held >= HOLD_THRESHOLD_MS) {
-                      setTimeout(() => {
-                        audioRecorderRef.current?.stop();
-                      }, 50);
-                    } else {
-                      setTimeout(() => {
-                        audioRecorderRef.current?.cancel();
-                      }, 50);
-                    }
-                  }
-                  function cleanup() {
-                    window.removeEventListener('pointerup', onUp);
-                    window.removeEventListener('pointercancel', cleanup);
-                  }
-                  window.addEventListener('pointerup', onUp);
-                  window.addEventListener('pointercancel', cleanup);
-                }}
-              >
-                {showAudioRecorder ? (
-                  <Stop size={20} weight="fill" style={{ color: color.Critical.Main }} />
-                ) : (
-                  <Microphone size={20} />
-                )}
-              </IconButton>
+              <SoundRecordingButton
+                showAudioRecorder={showAudioRecorder}
+                setShowAudioRecorder={setShowAudioRecorder}
+                audioRecorderRef={audioRecorderRef}
+              />
+              <EmojiPickerButton
+                imagePackRooms={imagePackRooms}
+                handleEmoticonSelect={handleEmoticonSelect}
+                handleStickerSelect={handleStickerSelect}
+                editor={editor}
+                asStickers
+              />
+              <FilePickerButton handleClick={() => pickFile('*')} />
 
               <MarkdownFormattingToolbarToggle variant="SurfaceVariant" />
+              <ScheduledSendItem handleClick={() => {}} />
+              <EmojiPickerButton
+                imagePackRooms={imagePackRooms}
+                handleEmoticonSelect={handleEmoticonSelect}
+                handleStickerSelect={handleStickerSelect}
+                editor={editor}
+              />
+              <SendButton
+                submit={submit}
+                setShowSchedulePicker={setShowSchedulePicker}
+                scheduledTime={scheduledTime}
+                canDelayEvents={mobileOrTablet() && delayedEventsSupported}
+              />
 
-              <UseStateProvider initial={undefined}>
-                {(emojiBoardTab: EmojiBoardTab | undefined, setEmojiBoardTab) => (
-                  <PopOut
-                    offset={16}
-                    alignOffset={-44}
-                    position="Top"
-                    align="End"
-                    anchor={
-                      emojiBoardTab === undefined
-                        ? undefined
-                        : (emojiBtnRef.current?.getBoundingClientRect() ?? undefined)
-                    }
-                    content={
-                      <EmojiBoard
-                        tab={emojiBoardTab}
-                        onTabChange={setEmojiBoardTab}
-                        imagePackRooms={imagePackRooms}
-                        returnFocusOnDeactivate={false}
-                        onEmojiSelect={handleEmoticonSelect}
-                        onCustomEmojiSelect={handleEmoticonSelect}
-                        onStickerSelect={handleStickerSelect}
-                        requestClose={() => {
-                          setEmojiBoardTab((t) => {
-                            if (t) {
-                              if (!mobileOrTablet()) ReactEditor.focus(editor);
-                              return undefined;
-                            }
-                            return t;
-                          });
-                        }}
-                      />
-                    }
-                  >
-                    {!hideStickerBtn && (
-                      <IconButton
-                        aria-pressed={emojiBoardTab === EmojiBoardTab.Sticker}
-                        onClick={() => setEmojiBoardTab(EmojiBoardTab.Sticker)}
-                        variant="SurfaceVariant"
-                        size="300"
-                        radii="300"
-                        title="open sticker picker"
-                        aria-label="Open sticker picker"
-                      >
-                        <Icon
-                          src={Icons.Sticker}
-                          filled={emojiBoardTab === EmojiBoardTab.Sticker}
-                        />
-                      </IconButton>
-                    )}
-                    <IconButton
-                      ref={emojiBtnRef}
-                      aria-pressed={
-                        hideStickerBtn ? !!emojiBoardTab : emojiBoardTab === EmojiBoardTab.Emoji
-                      }
-                      onClick={() => setEmojiBoardTab(EmojiBoardTab.Emoji)}
-                      variant="SurfaceVariant"
-                      size="300"
-                      radii="300"
-                      title="open emoji picker"
-                      aria-label="Open emoji picker"
-                    >
-                      <Icon
-                        src={Icons.Smile}
-                        filled={
-                          hideStickerBtn ? !!emojiBoardTab : emojiBoardTab === EmojiBoardTab.Emoji
-                        }
-                      />
-                    </IconButton>
-                  </PopOut>
-                )}
-              </UseStateProvider>
               <PopOut
                 anchor={scheduleMenuAnchor}
                 position="Top"
@@ -1625,89 +1505,64 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
                   >
                     <Menu>
                       <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
-                        <MenuItem
-                          size="300"
-                          radii="300"
-                          onClick={() => {
-                            setScheduleMenuAnchor(undefined);
-                            submit();
-                          }}
-                          before={<Icon size="100" src={Icons.Send} />}
-                        >
-                          <Text size="B300">Send Now</Text>
-                        </MenuItem>
-                        <MenuItem
-                          size="300"
-                          radii="300"
-                          onClick={() => {
+                        <ScheduledSendItem
+                          handleClick={() => {
                             setScheduleMenuAnchor(undefined);
                             setShowSchedulePicker(true);
                           }}
-                          before={<Icon size="100" src={Icons.Clock} />}
-                        >
-                          <Text size="B300">Schedule Send</Text>
-                        </MenuItem>
+                          inMenu
+                        />
+                        <SoundRecordingButton
+                          showAudioRecorder={showAudioRecorder}
+                          setShowAudioRecorder={setShowAudioRecorder}
+                          audioRecorderRef={audioRecorderRef}
+                          inMenu
+                          closeMenu={() => setScheduleMenuAnchor(undefined)}
+                        />
+                        <MarkdownFormattingToolbarToggle
+                          variant="SurfaceVariant"
+                          inMenu
+                          closeMenu={() => setScheduleMenuAnchor(undefined)}
+                        />
+                        <FilePickerButton handleClick={() => pickFile('*')} inMenu />
+                        <EmojiPickerButton
+                          imagePackRooms={imagePackRooms}
+                          handleEmoticonSelect={handleEmoticonSelect}
+                          handleStickerSelect={handleStickerSelect}
+                          editor={editor}
+                          inMenu
+                          closeMenu={() => setScheduleMenuAnchor(undefined)}
+                        />
+              <SendButton
+                submit={submit}
+                setShowSchedulePicker={setShowSchedulePicker}
+                scheduledTime={scheduledTime}
+                canDelayEvents={mobileOrTablet() && delayedEventsSupported}
+                inMenu
+                          closeMenu={() => setScheduleMenuAnchor(undefined)}
+                
+              />
                       </Box>
                     </Menu>
                   </FocusTrap>
                 }
               />
-              <Box display="Flex" alignItems="Center">
+
+              {delayedEventsSupported && !mobileOrTablet() && (
                 <IconButton
-                  title="Send Message"
-                  aria-label="Send your composed Message"
-                  onClick={() => {
-                    if (isLongPress.current) {
-                      isLongPress.current = false;
-                      return;
-                    }
-                    submit();
+                  onClick={(evt: MouseEvent<HTMLButtonElement>) => {
+                    setScheduleMenuAnchor(evt.currentTarget.getBoundingClientRect());
                   }}
-                  onMouseDown={(e: MouseEvent) => e.preventDefault()}
-                  onPointerDown={() => {
-                    isLongPress.current = false;
-                    if (mobileOrTablet() && delayedEventsSupported) {
-                      longPressTimer.current = setTimeout(() => {
-                        isLongPress.current = true;
-                        setShowSchedulePicker(true);
-                      }, 1000);
-                    }
-                  }}
-                  onPointerUp={() => {
-                    if (longPressTimer.current !== null) {
-                      clearTimeout(longPressTimer.current);
-                      longPressTimer.current = null;
-                    }
-                  }}
-                  onPointerCancel={() => {
-                    if (longPressTimer.current !== null) {
-                      clearTimeout(longPressTimer.current);
-                      longPressTimer.current = null;
-                    }
-                  }}
+                  title="Schedule Message"
+                  aria-label="Schedule message send"
                   variant={scheduledTime ? 'Primary' : 'SurfaceVariant'}
                   size="300"
                   radii="0"
-                  className={delayedEventsSupported ? css.SplitSendButton : undefined}
+                  className={css.SplitChevronButton}
                 >
-                  <Icon src={scheduledTime ? Icons.Clock : Icons.Send} />
+                  <Icon size="50" src={Icons.ChevronBottom} />
                 </IconButton>
-                {delayedEventsSupported && !mobileOrTablet() && (
-                  <IconButton
-                    onClick={(evt: MouseEvent<HTMLButtonElement>) => {
-                      setScheduleMenuAnchor(evt.currentTarget.getBoundingClientRect());
-                    }}
-                    title="Schedule Message"
-                    aria-label="Schedule message send"
-                    variant={scheduledTime ? 'Primary' : 'SurfaceVariant'}
-                    size="300"
-                    radii="0"
-                    className={css.SplitChevronButton}
-                  >
-                    <Icon size="50" src={Icons.ChevronBottom} />
-                  </IconButton>
-                )}
-              </Box>
+              )}
             </>
           }
           bottom={<MarkdownFormattingToolbarBottom />}

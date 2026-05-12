@@ -9,6 +9,7 @@ import {
   Icons,
   Line,
   Menu,
+  MenuItem,
   PopOut,
   Scroll,
   Text,
@@ -285,8 +286,12 @@ export type MarkdownFormattingToolbarToggleVariant = 'SurfaceVariant' | 'Backgro
 
 export function MarkdownFormattingToolbarToggle({
   variant,
+  inMenu,
+  closeMenu,
 }: {
   variant: MarkdownFormattingToolbarToggleVariant;
+  inMenu?: boolean;
+  closeMenu?: () => void;
 }) {
   const [editorToolbar] = useSetting(settingsAtom, 'editorToolbar');
   const [composerToolbarOpen, setComposerToolbarOpen] = useSetting(
@@ -299,7 +304,22 @@ export function MarkdownFormattingToolbarToggle({
   }, [editorToolbar, setComposerToolbarOpen]);
 
   if (!editorToolbar) return null;
-
+  if (inMenu && closeMenu)
+    return (
+      <MenuItem
+        size="300"
+        radii="300"
+        onClick={() => {
+          setComposerToolbarOpen(!composerToolbarOpen);
+          closeMenu();
+        }}
+        before={<Icon size='100' src={composerToolbarOpen ? Icons.AlphabetUnderline : Icons.Alphabet} />}
+      >
+        <Text size="B300">
+          {composerToolbarOpen ? 'Hide formatting toolbar' : 'Show formatting toolbar'}
+        </Text>
+      </MenuItem>
+    );
   return (
     <IconButton
       variant={variant}
